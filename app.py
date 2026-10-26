@@ -108,9 +108,29 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+import json
+
+HISTORY_FILE = "faiss_index/chat_history.json"
+
+def load_persisted_chat():
+    if os.path.exists(HISTORY_FILE):
+        try:
+            with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+def save_persisted_chat(chat_history):
+    dir_name = os.path.dirname(HISTORY_FILE)
+    if dir_name:
+        os.makedirs(dir_name, exist_ok=True)
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(chat_history, f, indent=2)
+
 # Session State Initialization
 if "chat_history" not in st.session_state:
-    st.session_state.chat_history = []
+    st.session_state.chat_history = load_persisted_chat()
 if "active_doc" not in st.session_state:
     st.session_state.active_doc = None
 if "vectorstore" not in st.session_state:
@@ -207,41 +227,45 @@ with col_chat:
 
     selected_mode = "direct_source" if "Direct Source" in mode_choice else "generative_ai"
 
-    # Interactive Initial Greeting & Starter Prompts
-    with st.chat_message("assistant", avatar="🤖"):
-        st.markdown("""
-        👋 **Hello! Welcome to BSS_RAG | Grounded Knowledge Assistant.**
-        
-        I am your interactive AI assistant for **BSS Systems**, **AI Engineering specs**, and **Enterprise SOPs**.
-        Ask any question or pick a starter prompt below:
-        """)
-
-    # Starter Prompt Pills
-    st.markdown("##### 🚀 Starter Prompts:")
-    p_col1, p_col2 = st.columns(2)
-    prompt_query = None
-    with p_col1:
-        if st.button("📘 What are the key concepts in AI Engineering?", use_container_width=True):
-            prompt_query = "What are the key concepts in AI Engineering?"
-    with p_col2:
-        if st.button("⚡ What is BSS and its applications?", use_container_width=True):
-            prompt_query = "What is BSS and its core applications?"
-
-    for msg in st.session_state.chat_history:
-        with st.chat_message("user"):
-            st.markdown(msg["query"])
+    # Scrollable Chat Container (pinned input box at bottom)
+    chat_container = st.container(height=540)
+    
+    with chat_container:
+        # Interactive Initial Greeting & Starter Prompts
+        with st.chat_message("assistant", avatar="🤖"):
+            st.markdown("""
+            👋 **Hello! Welcome to BSS_RAG | Grounded Knowledge Assistant.**
             
-        with st.chat_message("assistant"):
-            st.markdown(msg["response"]["answer"])
-            
-            # Citation Badges
-            if msg["response"]["citations"]:
-                st.markdown("<div style='margin-top: 10px; font-weight: 600; color: #94a3b8; font-size: 0.85rem;'>VERIFIED SOURCES:</div>", unsafe_allow_html=True)
-                for cit in msg["response"]["citations"]:
-                    if st.button(f"📄 Source: {cit['filename']} (Page {cit['page']})", key=f"cit_{cit['chunk_id']}_{hash(msg['query'])}"):
-                        st.session_state.active_doc = cit
+            I am your interactive AI assistant for **BSS Systems**, **AI Engineering specs**, and **Enterprise SOPs**.
+            Ask any question or pick a starter prompt below:
+            """)
 
-    # Chat Input Box
+        # Starter Prompt Pills
+        st.markdown("##### 🚀 Starter Prompts:")
+        p_col1, p_col2 = st.columns(2)
+        prompt_query = None
+        with p_col1:
+            if st.button("📘 What are the key concepts in AI Engineering?", use_container_width=True):
+                prompt_query = "What are the key concepts in AI Engineering?"
+        with p_col2:
+            if st.button("⚡ What is BSS and its applications?", use_container_width=True):
+                prompt_query = "What is BSS and its core applications?"
+
+        for idx_msg, msg in enumerate(st.session_state.chat_history):
+            with st.chat_message("user"):
+                st.markdown(msg["query"])
+                
+            with st.chat_message("assistant"):
+                st.markdown(msg["response"]["answer"])
+                
+                # Citation Badges
+                if msg["response"]["citations"]:
+                    st.markdown("<div style='margin-top: 10px; font-weight: 600; color: #94a3b8; font-size: 0.85rem;'>VERIFIED SOURCES:</div>", unsafe_allow_html=True)
+                    for cit in msg["response"]["citations"]:
+                        if st.button(f"📄 Source: {cit['filename']} (Page {cit['page']})", key=f"cit_{cit['chunk_id']}_{idx_msg}"):
+                            st.session_state.active_doc = cit
+
+    # Chat Input Box - Always Pinned at Bottom
     user_input = st.chat_input("Ask about APIs, flows, tables, error codes, or roles...")
     query = prompt_query or user_input
     
@@ -251,18 +275,21 @@ with col_chat:
             query=query,
             vectorstore=st.session_state.vectorstore,
             bm25_engine=st.session_state.bm25_engine,
-            top_k=4
+            top_k=8
         )
         
         # Execute Dual Mode RAG Generation
         response = execute_rag(query, retrieved_docs, mode=selected_mode)
         
-        # Save to chat history
+        # Save to chat history & persist to disk
         st.session_state.chat_history.append({"query": query, "response": response})
+        save_persisted_chat(st.session_state.chat_history)
         
         # Auto-set top citation for side document viewer
         if response["citations"]:
             st.session_state.active_doc = response["citations"][0]
+            
+        st.rerun()
             
         st.rerun()
 
