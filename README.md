@@ -1,10 +1,10 @@
 # 🚀 Enterprise RAG Engineering Lab
 
-[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://share.streamlit.io/deploy?repository=Endeshaw90/enterprise_rag&branch=main&mainModule=app.py)
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://endeshaw90-enterprise-rag-app-zgecwf.streamlit.app/)
 
 ## 🌐 Live Public Access
 
-- **Public Web App (Streamlit Community Cloud):** [Launch BSS_RAG App](https://share.streamlit.io/deploy?repository=Endeshaw90/enterprise_rag&branch=main&mainModule=app.py) *(replace with your final `https://<your-app>.streamlit.app` URL once deployed)*
+- **Live Web App:** [https://endeshaw90-enterprise-rag-app-zgecwf.streamlit.app/](https://endeshaw90-enterprise-rag-app-zgecwf.streamlit.app/)
 - **Run Locally:** `streamlit run app.py`
 
 
