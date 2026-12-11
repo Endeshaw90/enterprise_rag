@@ -253,8 +253,41 @@ def save_persisted_chat(chat_history):
 # ──────────────────────────────────────────────────────────────────────────────
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = load_persisted_chat()
+@st.cache_data(show_spinner=False)
+def resolve_original_file(filename: str, full_path: str = "") -> str:
+    if full_path and os.path.exists(full_path):
+        return full_path
+    docs_dir = PROJECT_ROOT / "BSS_docs"
+    if docs_dir.exists():
+        for match in docs_dir.rglob(filename):
+            if match.is_file():
+                return str(match)
+    return ""
+
+@st.cache_data(show_spinner=False)
+def read_original_page(file_path: str, page_num: int):
+    """Returns (page_text, total_pages) from the original PDF/TXT/DOCX file."""
+    if not file_path or not os.path.exists(file_path):
+        return None, 1
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext == ".pdf":
+        from pypdf import PdfReader
+        reader = PdfReader(file_path)
+        total = len(reader.pages)
+        idx = max(0, min(page_num - 1, total - 1))
+        return reader.pages[idx].extract_text() or "(No extractable text on this page)", total
+    if ext in (".txt", ".json"):
+        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read(), 1
+    if ext == ".docx":
+        import docx2txt
+        return docx2txt.process(file_path) or "", 1
+    return None, 1
+
 if "active_doc" not in st.session_state:
     st.session_state.active_doc = None
+if "viewer_page" not in st.session_state:
+    st.session_state.viewer_page = None
 @st.cache_resource(show_spinner="Initializing knowledge base index...")
 def init_knowledge_base():
     vs = load_vectorstore("faiss_index")
@@ -262,14 +295,14 @@ def init_knowledge_base():
     target_path = str(PROJECT_ROOT / "BSS_docs")
 
     if vs is None and os.path.exists(target_path):
-        docs = load_documents(target_path, chunk_size=800, chunk_overlap=150)
+        docs = load_documents(target_path, chunk_size=1200, chunk_overlap=300)
         if docs:
             vs = create_vectorstore(docs, "faiss_index")
 
     if vs and hasattr(vs, "docstore") and hasattr(vs.docstore, "_dict") and vs.docstore._dict:
         bm25.index_documents(list(vs.docstore._dict.values()))
     elif os.path.exists(target_path):
-        raw_docs = load_documents(target_path, chunk_size=800, chunk_overlap=150)
+        raw_docs = load_documents(target_path, chunk_size=1200, chunk_overlap=300)
         if raw_docs:
             bm25.index_documents(raw_docs)
 
@@ -356,7 +389,7 @@ with st.sidebar:
 
     if st.button("🔄 Ingest New Documents", use_container_width=True):
         with st.spinner(f"Scanning '{corpus_path}' for new documents..."):
-            all_docs = load_documents(corpus_path, chunk_size=800, chunk_overlap=150)
+            all_docs = load_documents(corpus_path, chunk_size=1200, chunk_overlap=300)
             if all_docs:
                 new_docs, existing_count = filter_new_documents(all_docs, REGISTRY_FILE, commit=False)
                 if new_docs:
@@ -492,6 +525,7 @@ I also **remember your conversation** within each session for follow-up question
                         label = f"📄 {fname_short} p.{cit['page']}"
                         if st.button(label, key=f"cit_{idx_msg}_{c_idx}", use_container_width=True):
                             st.session_state.active_doc = cit
+                            st.session_state.viewer_page = int(cit.get('page', 1))
                             st.rerun()
 
 # ─── RIGHT: DOCUMENT INSPECTOR PANEL ───
@@ -532,20 +566,63 @@ with col_viewer:
         </div>
         """, unsafe_allow_html=True)
 
-        st.markdown("#### 🎯 Source Passage")
-        st.markdown(f"""
-        <div style="background:rgba(15,23,42,0.9);border:1px solid #22c55e;border-radius:12px;
-                    padding:16px;font-size:0.85rem;line-height:1.75;color:#cbd5e1;
-                    font-family:'Courier New',monospace;max-height:500px;overflow-y:auto;">
-            <span style="background:#22c55e;color:#000;font-weight:700;padding:2px 8px;
-                          border-radius:4px;font-size:0.7rem;letter-spacing:0.5px;">MATCHED EXCERPT</span>
-            <br/><br/>
-            {html.escape(full_content).replace(chr(10), '<br/>')}
-        </div>
-        """, unsafe_allow_html=True)
+        orig_path = resolve_original_file(fname, doc_info.get("full_path", ""))
+        ref_page = int(page) if str(page).isdigit() else 1
+        current_page = st.session_state.viewer_page or ref_page
+        orig_text, total_pages = read_original_page(orig_path, current_page)
+
+        if orig_path and os.path.exists(orig_path):
+            with open(orig_path, "rb") as orig_f:
+                st.download_button(
+                    label=f"⬇️ Open / Download Original ({fname})",
+                    data=orig_f.read(),
+                    file_name=fname,
+                    use_container_width=True,
+                )
+
+        if orig_text is not None:
+            if total_pages > 1:
+                nav1, nav2, nav3 = st.columns([1, 1.6, 1])
+                with nav1:
+                    if st.button("◀ Prev", disabled=(current_page <= 1), use_container_width=True):
+                        st.session_state.viewer_page = current_page - 1
+                        st.rerun()
+                with nav2:
+                    st.markdown(
+                        f"<div style='text-align:center;padding-top:6px;font-size:0.82rem;color:#93c5fd;'>"
+                        f"Page <b>{current_page}</b> / {total_pages} (Ref: p.{ref_page})</div>",
+                        unsafe_allow_html=True,
+                    )
+                with nav3:
+                    if st.button("Next ▶", disabled=(current_page >= total_pages), use_container_width=True):
+                        st.session_state.viewer_page = current_page + 1
+                        st.rerun()
+                if current_page != ref_page:
+                    if st.button(f"↩ Jump back to Referenced Page {ref_page}", use_container_width=True):
+                        st.session_state.viewer_page = ref_page
+                        st.rerun()
+
+            st.markdown(f"#### 📖 Original Document — Page {current_page}")
+            st.markdown(f"""
+            <div style="background:rgba(15,23,42,0.92);border:1px solid #38bdf8;border-radius:12px;
+                        padding:16px;font-size:0.84rem;line-height:1.7;color:#e2e8f0;
+                        font-family:'Courier New',monospace;max-height:420px;overflow-y:auto;">
+                {html.escape(orig_text).replace(chr(10), '<br/>')}
+            </div>
+            """, unsafe_allow_html=True)
+
+        with st.expander("🎯 Matched Chunk Excerpt", expanded=(orig_text is None)):
+            st.markdown(f"""
+            <div style="background:rgba(15,23,42,0.9);border:1px solid #22c55e;border-radius:10px;
+                        padding:12px;font-size:0.82rem;line-height:1.65;color:#cbd5e1;
+                        font-family:'Courier New',monospace;max-height:260px;overflow-y:auto;">
+                {html.escape(full_content).replace(chr(10), '<br/>')}
+            </div>
+            """, unsafe_allow_html=True)
 
         if st.button("✕ Close Inspector", use_container_width=True):
             st.session_state.active_doc = None
+            st.session_state.viewer_page = None
             st.rerun()
     else:
         st.markdown("""
@@ -575,7 +652,7 @@ if final_query:
         query=search_query,
         vectorstore=st.session_state.vectorstore,
         bm25_engine=st.session_state.bm25_engine,
-        top_k=4  # High precision: top 4 most relevant chunks
+        top_k=6  # High precision with overlap context
     )
 
     # 2. Run RAG pipeline — pass full chat history for memory
@@ -599,5 +676,6 @@ if final_query:
     # 4. Auto-open top citation in Document Inspector
     if response.get("citations"):
         st.session_state.active_doc = response["citations"][0]
+        st.session_state.viewer_page = int(response["citations"][0].get("page", 1))
 
     st.rerun()

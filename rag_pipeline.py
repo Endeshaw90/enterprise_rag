@@ -71,11 +71,22 @@ GENERIC_DOMAIN_WORDS = {
 SYSTEM_PROMPT = """You are BSS_RAG, an enterprise AI assistant for Safaricom BSS Systems, Telecom Runbooks, and AI Engineering documentation.
 
 CRITICAL ACCURACY & RELEVANCE RULES:
-1. DIRECT RELEVANCE ONLY: Answer ONLY the user's specific question. Completely ignore any retrieved passage that is about a different topic or system.
+1. DIRECT RELEVANCE ONLY: Answer ONLY the user's specific question. Completely ignore any retrieved passage about a different topic or system.
 2. STRICT GROUNDING: State only facts explicitly present in the provided context. Never invent parameters, steps, menus, or commands.
-3. CONVERSATION CONTINUITY: Use prior conversation turns only when the current question is a clear follow-up (e.g., contains pronouns or refers back).
-4. HONESTY: If the provided context does not answer the question, state clearly what is missing instead of guessing.
-5. CONCISE & CLEAN: Be direct and well-structured. Cite sources inline as [DocumentName, Page X].
+3. CONVERSATION CONTINUITY: Use prior turns only when the current question is a clear follow-up.
+4. HONESTY: If the provided context does not fully answer the question, state clearly what is documented and what is missing.
+
+REQUIRED OUTPUT STRUCTURE (Well-Organized & Summarized):
+## 📌 Summary
+Provide a clear, 2–4 sentence synthesized summary answering the question directly.
+
+### 📋 Key Details & Steps
+- Organize all relevant facts, parameters, menus, or numbered procedures clearly using bullet points or numbered steps.
+- Include exact commands, configuration names, and values when present in the context.
+- Cite sources inline as [DocumentName, Page X].
+
+### 📚 Referenced Sources
+- List each cited document and page number used.
 """
 
 
@@ -376,19 +387,18 @@ def _try_env_llm(query: str, context: str, conversation_ctx: str, mode: str) -> 
 
 def built_in_synthesize(query: str, relevant_docs: List[Document], conversation_ctx: str = "") -> str:
     """
-    Extractive synthesizer used when no external LLM is configured.
-    Preserves step-by-step formatting and filters out tangential paragraphs.
+    Organized, summarized extractive synthesizer used when no external LLM is configured.
+    Produces a structured Summary + Key Details & Steps + Referenced Sources.
     """
     keywords = extract_content_keywords(query)
     all_scored_paras = []
     seen = set()
 
-    for doc in relevant_docs:
+    for doc in relevant_docs[:5]:
         fname = doc.metadata.get("source_filename", "Document")
         page = doc.metadata.get("page_number", 1)
         cleaned = clean_noise_from_text(doc.page_content)
 
-        # Split into paragraphs while keeping numbered/command blocks intact
         raw_blocks = re.split(r"\n{2,}", cleaned)
         for block in raw_blocks:
             block_stripped = block.strip()
@@ -418,27 +428,55 @@ def built_in_synthesize(query: str, relevant_docs: List[Document], conversation_
         )
 
     best_match = all_scored_paras[0]
-    min_support_score = max(0.35, best_match["score"] * 0.6)
-    supporting = [p for p in all_scored_paras[1:3] if p["score"] >= min_support_score]
+    min_support_score = max(0.25, best_match["score"] * 0.45)
+    supporting = [p for p in all_scored_paras[1:5] if p["score"] >= min_support_score]
 
-    out = ["### 📌 Direct Answer\n"]
+    out = ["## 📌 Summary\n"]
     best_text = best_match["text"]
-    if "\n" in best_text and (best_text.count("\n") >= 2 or ">>" in best_text):
-        # Preserve multi-line procedural steps / shell commands cleanly
+    is_cli_block = "\n" in best_text and (">>" in best_text or "\\" in best_text or best_text.count("\n") >= 3)
+
+    if is_cli_block:
+        first_line = best_text.splitlines()[0].strip()
+        out.append(
+            f"Below are the documented procedure and commands from **{best_match['file']}** "
+            f"(Page {best_match['page']}): *{first_line}*\n"
+        )
+        out.append("### 📋 Key Details & Steps\n")
         out.append(f"```text\n{best_text}\n```\n")
     else:
         sentences = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", best_text))
-        out.append(" ".join(sentences[:5]) + "\n")
-    out.append(f"*— Source: [{best_match['file']}, Page {best_match['page']}]*\n")
+        summary_sents = " ".join(sentences[:3]).strip()
+        out.append(f"{summary_sents} *[{best_match['file']}, Page {best_match['page']}]*\n")
 
-    if supporting:
-        out.append("### 🔍 Additional Details\n")
+        detail_points = []
+        if len(sentences) > 3:
+            rest = " ".join(sentences[3:7]).strip()
+            if rest:
+                detail_points.append(f"- {rest} *[{best_match['file']}, Page {best_match['page']}]*")
+
         for item in supporting:
             t = re.sub(r"\s+", " ", item["text"])
             s_list = re.split(r"(?<=[.!?])\s+", t)
-            out.append(f"- {' '.join(s_list[:3])}")
-            out.append(f"  *— [{item['file']}, Page {item['page']}]*\n")
+            snippet = " ".join(s_list[:3]).strip()
+            if snippet:
+                detail_points.append(f"- {snippet} *[{item['file']}, Page {item['page']}]*")
 
+        if detail_points:
+            out.append("### 📋 Key Details & Steps\n")
+            out.extend(detail_points)
+            out.append("")
+
+    # Referenced sources summary
+    refs = []
+    seen_refs = set()
+    for p in [best_match] + supporting:
+        ref_key = (p["file"], p["page"])
+        if ref_key not in seen_refs:
+            seen_refs.add(ref_key)
+            refs.append(f"- `{p['file']}` — **Page {p['page']}**")
+
+    out.append("### 📚 Referenced Sources\n")
+    out.extend(refs)
     return "\n".join(out)
 
 
@@ -550,10 +588,11 @@ def execute_rag(
     # 4. Extract citations for genuinely relevant documents only
     citations = []
     seen_cit_keys = set()
-    for idx, doc in enumerate(relevant_docs[:3], start=1):
+    for idx, doc in enumerate(relevant_docs[:5], start=1):
         fname = doc.metadata.get("source_filename", "Document")
         page = doc.metadata.get("page_number", 1)
         chunk_id = doc.metadata.get("chunk_id", f"c{idx}")
+        full_path = doc.metadata.get("full_path", "")
         full_content = clean_noise_from_text(doc.page_content)
         cit_key = f"{fname}_p{page}"
         if cit_key in seen_cit_keys:
@@ -564,11 +603,12 @@ def execute_rag(
             "filename": fname,
             "page": page,
             "chunk_id": chunk_id,
+            "full_path": full_path,
             "snippet": full_content[:300],
             "full_content": full_content,
         })
 
-    context_str = build_context_string(relevant_docs[:3])
+    context_str = build_context_string(relevant_docs[:5])
     conversation_ctx = build_conversation_context(chat_history, max_turns=3)
 
     # 5. Direct Source mode
@@ -647,7 +687,7 @@ class _RAGChainWrapper:
         from hybrid_retriever import hybrid_retrieve
         query = inputs.get("query", "")
         search_q = normalize_query(query)
-        docs = hybrid_retrieve(search_q, self.vectorstore, self.bm25_engine, top_k=4)
+        docs = hybrid_retrieve(search_q, self.vectorstore, self.bm25_engine, top_k=6)
         res = execute_rag(query, docs, mode=self.mode)
         return {"result": res["answer"], **res}
 

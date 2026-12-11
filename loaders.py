@@ -20,7 +20,7 @@ def get_chunk_hash(doc: Document) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
-def load_documents(path: str = "BSS_docs", chunk_size: int = 800, chunk_overlap: int = 150) -> List[Document]:
+def load_documents(path: str = "BSS_docs", chunk_size: int = 1200, chunk_overlap: int = 300) -> List[Document]:
     raw_docs: List[Document] = []
 
     if not os.path.isabs(path):

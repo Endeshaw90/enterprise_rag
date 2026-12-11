@@ -26,7 +26,7 @@ def hybrid_retrieve(
     query: str,
     vectorstore,
     bm25_engine: BM25SearchEngine,
-    top_k: int = 4,
+    top_k: int = 6,
     k_rrf: int = 60,
 ) -> List[Document]:
     """
@@ -83,7 +83,7 @@ def hybrid_retrieve(
     # Only keep documents within 55% of the top RRF score (prevents padding with weak tail chunks)
     final_docs = []
     for did in sorted_ids[:top_k]:
-        if rrf_scores[did] >= top_score * 0.55:
+        if rrf_scores[did] >= top_score * 0.40:
             doc_map[did].metadata["rrf_score"] = round(rrf_scores[did], 5)
             final_docs.append(doc_map[did])
 
