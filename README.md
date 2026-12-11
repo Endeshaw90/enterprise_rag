@@ -1,5 +1,13 @@
 # 🚀 Enterprise RAG Engineering Lab
 
+[![Open in Streamlit](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://share.streamlit.io/deploy?repository=Endeshaw90/enterprise_rag&branch=main&mainModule=app.py)
+
+## 🌐 Live Public Access
+
+- **Public Web App (Streamlit Community Cloud):** [Launch BSS_RAG App](https://share.streamlit.io/deploy?repository=Endeshaw90/enterprise_rag&branch=main&mainModule=app.py) *(replace with your final `https://<your-app>.streamlit.app` URL once deployed)*
+- **Run Locally:** `streamlit run app.py`
+
+
 ## Building a Telecom-Grade AIOps RAG Platform
 
 > **From raw RAG mechanics to an enterprise-grade Retrieval-Augmented Generation platform for telecom operations, BSS/OSS, NOC/SRE workflows, and AIOps.**
