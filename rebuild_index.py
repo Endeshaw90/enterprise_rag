@@ -4,7 +4,7 @@ from loaders import load_documents
 from vectorstore import create_vectorstore
 
 def rebuild_index():
-    data_path = "data/BSS_Safaricom"
+    data_path = "BSS_docs"
     persist_path = "faiss_index"
 
     # Remove old index if exists

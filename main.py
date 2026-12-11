@@ -9,7 +9,7 @@ def main():
 
     if not vectorstore:
         print("No existing index found. Creating new one...")
-        docs = load_documents("data/BSS_Safaricom")
+        docs = load_documents("BSS_docs")
         vectorstore = create_vectorstore(docs, "faiss_index")
 
     print("Building RAG pipeline...")
